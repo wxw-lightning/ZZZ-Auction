@@ -85,6 +85,42 @@
             <strong class="valuation-amount" id="valuation-amount">0</strong>
           </div>
 
+          <section class="price-panel clue-panel" id="type-clues" aria-labelledby="clue-title">
+            <div class="clue-heading">
+              <h3 id="clue-title">品类线索</h3>
+              <button type="button" class="clue-add" aria-label="新增品类线索"><span aria-hidden="true">＋</span>新增</button>
+            </div>
+            <div class="clue-rows"></div>
+          </section>
+
+          <section class="price-panel clue-panel" id="rarity-clues" aria-labelledby="rarity-clue-title">
+            <div class="clue-heading">
+              <h3 id="rarity-clue-title">稀有度线索</h3>
+              <button type="button" class="clue-add" aria-label="新增稀有度线索"><span aria-hidden="true">＋</span>新增</button>
+            </div>
+            <div class="clue-rows"></div>
+          </section>
+
+          <template id="clue-row-template">
+            <div class="clue-row" role="group">
+              <div class="clue-fields">
+                <select></select>
+                <label class="clue-price"><span>均价</span>
+                  <input type="number" inputmode="decimal" min="0" step="any" placeholder="选填" disabled>
+                </label>
+                <label class="clue-price"><span>总价</span>
+                  <input type="number" inputmode="decimal" min="0" step="any" placeholder="选填" disabled>
+                </label>
+                <button class="annotation-clear" type="button" disabled>清除均价</button>
+                <button class="clue-remove" type="button" title="移除这条线索">×</button>
+              </div>
+              <div class="clue-summary">
+                <label><input type="checkbox" disabled><span></span></label>
+                <p role="status"></p>
+              </div>
+            </div>
+          </template>
+
           <section class="price-panel" id="price-panel" aria-labelledby="price-title" hidden>
             <div class="price-heading">
               <h3 id="price-title">候选价值 <span id="price-target"></span></h3>
@@ -114,7 +150,7 @@
     <dialog id="clear-dialog" aria-labelledby="clear-title">
       <form method="dialog">
         <h2 id="clear-title">清空棋盘？</h2>
-        <p>将移除本局棋盘上的所有物品。</p>
+        <p>将移除本局的所有物品、品类线索和稀有度线索。</p>
         <div class="dialog-actions">
           <button class="action" value="cancel" autofocus>取消</button>
           <button class="action confirm" value="clear">清空棋盘</button>

@@ -4,6 +4,7 @@ const COLUMNS = 12;
 const ROWS = 10;
 const DRAG_THRESHOLD = 5;
 const STORAGE_KEY = 'zzz-auction-board-v1';
+const CLUES_KEY = 'zzz-auction-averages-v1';
 const SHAPES = [[1, 1], [2, 1], [1, 2], [2, 2], [3, 2], [2, 3], [3, 3], [4, 3], [3, 4]];
 const RARITIES = { C: '绿色', B: '蓝色', A: '紫色', S: '黄色', Z: '红色' };
 const ITEM_TYPES = {
@@ -26,6 +27,9 @@ const presetModeButton = document.querySelector('#annotate-next-item');
 const valuationLabel = document.querySelector('#valuation-label');
 const valuationNote = document.querySelector('#valuation-note');
 const valuationAmount = document.querySelector('#valuation-amount');
+const typeClues = createCluePanel('type', ITEM_TYPES, '类型');
+const rarityClues = createCluePanel('rarity', RARITIES, '稀有度');
+const cluePanels = [typeClues, rarityClues];
 const pricePanel = document.querySelector('#price-panel');
 const priceTarget = document.querySelector('#price-target');
 const priceNote = document.querySelector('#price-note');
@@ -88,6 +92,224 @@ function saveItems() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
   } catch {
     // The board remains usable when the browser does not provide storage.
+  }
+}
+
+function createCluePanel(field, labels, name) {
+  const panel = document.querySelector(`#${field}-clues`);
+  return {
+    field, labels, name, averages: {}, totals: {}, complete: new Set(), rows: [],
+    container: panel.querySelector('.clue-rows'),
+    add: panel.querySelector('.clue-add'),
+  };
+}
+
+function buildClues() {
+  let saved;
+  try {
+    saved = JSON.parse(localStorage.getItem(CLUES_KEY));
+  } catch {
+    // Clues can still be recorded for the current session.
+  }
+  setupCluePanel(typeClues, saved?.typeRows, saved?.type, saved?.averages, saved?.completeTypes, saved?.typeTotals);
+  setupCluePanel(rarityClues, saved?.rarityRows, saved?.rarity, saved?.rarityAverages, saved?.completeRarities, saved?.rarityTotals);
+}
+
+function setupCluePanel(panel, order, selection, prices, completed, totals) {
+  const { labels, averages, complete, add } = panel;
+  const keys = Object.keys(labels);
+  for (const key of keys) {
+    const price = prices?.[key];
+    if (Number.isFinite(price) && price >= 0) averages[key] = price;
+    const total = totals?.[key];
+    if (Number.isFinite(total) && total >= 0) panel.totals[key] = total;
+    if (Array.isArray(completed) && completed.includes(key)) complete.add(key);
+  }
+
+  // Older saves stored one visible selection but could already contain multiple clues.
+  const visible = [];
+  for (const key of Array.isArray(order) ? order : [selection]) {
+    if (key === '' || (validAnnotation(labels, key) && !visible.includes(key))) visible.push(key);
+  }
+  for (const key of keys) {
+    if (!visible.includes(key) && (averages[key] !== undefined || isComplete(panel, key))) visible.push(key);
+  }
+  for (const key of visible.length ? visible : ['']) appendClueRow(panel, key);
+
+  add.addEventListener('click', () => {
+    if (panel.rows.length >= keys.length) return;
+    const row = appendClueRow(panel, '');
+    saveClues();
+    renderValuation();
+    row.select.focus();
+  });
+}
+
+function appendClueRow(panel, key) {
+  const { field, labels, name, complete, rows } = panel;
+  const element = document.querySelector('#clue-row-template').content.firstElementChild.cloneNode(true);
+  const select = element.querySelector('select');
+  const [input, totalInput] = element.querySelectorAll('input[type="number"]');
+  const checkbox = element.querySelector('input[type="checkbox"]');
+  const clear = element.querySelector('.annotation-clear');
+  const remove = element.querySelector('.clue-remove');
+  const note = element.querySelector('p');
+  const row = { element, select, input, totalInput, checkbox, clear, remove, note, key };
+  const rarity = field === 'rarity';
+  select.setAttribute('aria-label', `物资${name}`);
+  input.setAttribute('aria-label', rarity ? '稀有度平均价格' : '平均价格');
+  totalInput.setAttribute('aria-label', rarity ? '稀有度总价' : '品类总价');
+  checkbox.nextElementSibling.textContent = rarity ? '已探明全部该稀有度' : '已探明全部该类';
+  select.add(new Option(`选择${name}`, ''));
+  for (const [value, label] of Object.entries(labels)) {
+    select.add(new Option(rarity ? `${value} · ${label}` : label, value));
+  }
+  select.value = key;
+  input.value = panel.averages[key] ?? '';
+  totalInput.value = panel.totals[key] ?? '';
+  rows.push(row);
+  panel.container.append(element);
+
+  function updatePrice(control) {
+    const isTotal = control === totalInput;
+    const values = isTotal ? panel.totals : panel.averages;
+    const wasComplete = isComplete(panel, row.key);
+    if (control.validity.valid) {
+      if (control.value === '') delete values[row.key];
+      else values[row.key] = control.valueAsNumber;
+      if (isTotal) input.value = panel.averages[row.key] ?? '';
+      saveClues();
+    }
+    renderValuation();
+    if (wasComplete !== isComplete(panel, row.key)) {
+      renderCandidatePrices(items.find(({ id }) => id === selectedItem));
+    }
+  }
+
+  select.addEventListener('change', () => {
+    const next = select.value;
+    if (!next || rows.some((other) => other.key === next)) {
+      select.value = row.key;
+      return;
+    }
+    // Changing the label moves this row's data, leaving no invisible clue behind.
+    for (const values of [panel.averages, panel.totals]) {
+      if (values[row.key] !== undefined) values[next] = values[row.key];
+      delete values[row.key];
+    }
+    if (complete.delete(row.key)) complete.add(next);
+    row.key = next;
+    saveClues();
+    render();
+  });
+  input.addEventListener('input', () => updatePrice(input));
+  totalInput.addEventListener('input', () => updatePrice(totalInput));
+  checkbox.addEventListener('change', () => {
+    if (checkbox.checked) complete.add(row.key);
+    else complete.delete(row.key);
+    saveClues();
+    render();
+  });
+  clear.addEventListener('click', () => {
+    const control = panel.totals[row.key] !== undefined || !totalInput.validity.valid ? totalInput : input;
+    control.value = '';
+    updatePrice(control);
+    control.focus();
+  });
+  remove.addEventListener('click', () => {
+    const index = rows.indexOf(row);
+    delete panel.averages[row.key];
+    delete panel.totals[row.key];
+    complete.delete(row.key);
+    rows.splice(index, 1);
+    element.remove();
+    if (!rows.length) appendClueRow(panel, '');
+    saveClues();
+    render();
+    rows[Math.min(index, rows.length - 1)].select.focus();
+  });
+  return row;
+}
+
+function isComplete(panel, key) {
+  return panel.complete.has(key) || panel.totals[key] !== undefined;
+}
+
+function saveClues() {
+  try {
+    localStorage.setItem(CLUES_KEY, JSON.stringify({
+      typeRows: typeClues.rows.map((row) => row.key),
+      rarityRows: rarityClues.rows.map((row) => row.key),
+      averages: typeClues.averages, completeTypes: [...typeClues.complete],
+      rarityAverages: rarityClues.averages, completeRarities: [...rarityClues.complete],
+      typeTotals: typeClues.totals, rarityTotals: rarityClues.totals,
+    }));
+  } catch {
+    // Keep the in-memory clues when storage is unavailable.
+  }
+}
+
+function renderClues(panel, groups) {
+  const { rows, field, labels } = panel;
+  panel.add.disabled = rows.length >= Object.keys(labels).length;
+  const selected = new Set(rows.map((row) => row.key));
+  rows.forEach((row, index) => {
+    const { element, key, select, input, totalInput, checkbox, clear, remove, note } = row;
+    const name = `${field === 'rarity' ? '稀有度' : '品类'}线索第 ${index + 1} 行`;
+    element.setAttribute('aria-label', name);
+    remove.setAttribute('aria-label', `移除${name}`);
+    remove.disabled = rows.length === 1 && !key;
+    const suffix = index ? `-${index + 1}` : '';
+    const prefix = field === 'type' ? 'clue' : 'rarity';
+    select.id = `clue-${field}${suffix}`;
+    input.id = `${prefix}-average${suffix}`;
+    totalInput.id = `${prefix}-total${suffix}`;
+    checkbox.id = `${prefix}-complete${suffix}`;
+    clear.id = (field === 'type' ? 'clear-clue' : 'clear-rarity-clue') + suffix;
+    note.id = (field === 'type' ? 'clue-note' : 'rarity-clue-note') + suffix;
+    input.setAttribute('aria-describedby', note.id);
+    totalInput.setAttribute('aria-describedby', note.id);
+    for (const option of select.options) {
+      option.disabled = !option.value ? !!key : option.value !== key && selected.has(option.value);
+    }
+    renderClueRow(panel, groups, row);
+  });
+}
+
+function renderClueRow(panel, groups, row) {
+  const { field, name, labels } = panel;
+  const { key, input, totalInput, checkbox, clear, note } = row;
+  totalInput.disabled = !key;
+  const total = panel.totals[key];
+  const hasTotal = total !== undefined;
+  input.disabled = checkbox.disabled = !key || hasTotal;
+  checkbox.checked = isComplete(panel, key);
+  clear.textContent = hasTotal || !totalInput.validity.valid ? '清除总价' : '清除均价';
+  clear.disabled = !groups.has(key) && input.validity.valid && totalInput.validity.valid;
+  const label = field === 'rarity' ? `${key} 级物品` : labels[key];
+  if (!input.validity.valid || !totalInput.validity.valid) {
+    note.textContent = '请输入不小于 0 的数字。';
+  } else if (!key) {
+    note.textContent = `选择${name}后可填均价或总价。填总价会自动标记为已探明。`;
+  } else if (hasTotal) {
+    note.textContent = `${label}按总价计入 ${VALUE_FORMAT.format(total)}，已自动标记为全部探明。`;
+  } else if (!groups.has(key)) {
+    const count = items.filter((item) => item[field] === key).length;
+    note.textContent = checkbox.checked
+      ? `${label}已标注 ${count} 件，按图鉴估价。未标${name}的物品已排除该${name}。`
+      : `均价可留空。勾选后，未标${name}的物品将排除该${name}。`;
+  } else {
+    const { count, possible, average } = groups.get(key);
+    if (checkbox.checked) {
+      note.textContent = `${label}已标注 ${count} 件，固定总价 ${VALUE_FORMAT.format(count * average)}。`;
+      return;
+    }
+    const upper = count + possible;
+    const quantity = formatValueRange(count, upper);
+    const subtotal = formatValueRange(count * average, upper * average);
+    note.textContent = upper
+      ? `${label}${possible ? '可能有' : '共'} ${quantity} 件，按均价计入 ${subtotal}。`
+      : `当前棋盘暂无${label}，放入后按均价计入总估值。`;
   }
 }
 
@@ -258,34 +480,154 @@ function renderAnnotations(item) {
   }
 }
 
-function candidatePrices({ shape, rarity, type }) {
+function candidateEntries({ shape, rarity, type }) {
   const [width, height] = SHAPES[shape];
   return CATALOG.filter((entry) => entry.width === width && entry.height === height
-    && (!rarity || entry.rarity === rarity) && (!type || entry.type === type))
-    .map((entry) => entry.value);
+    && (!rarity || entry.rarity === rarity) && (!type || entry.type === type));
+}
+
+function availableEntries(item) {
+  return candidateEntries(item).filter((entry) =>
+    (item.type || !isComplete(typeClues, entry.type))
+    && (item.rarity || !isComplete(rarityClues, entry.rarity)));
 }
 
 function isValidPrice(item, value) {
-  return Number.isSafeInteger(value) && value >= 0 && (CATALOG.length === 0 || candidatePrices(item).includes(value));
+  // Keep original confirmations when a temporary clue rules out a candidate.
+  return Number.isSafeInteger(value) && value >= 0
+    && (CATALOG.length === 0 || candidateEntries(item).some((entry) => entry.value === value));
 }
 
-function estimateItem(item) {
-  if (item.confirmedValue !== undefined) {
-    return { minimum: item.confirmedValue, maximum: item.confirmedValue };
+function collectGroups(panel, rows) {
+  const { field, averages, totals } = panel;
+  const groups = new Map();
+  for (const key of Object.keys(panel.labels)) {
+    const total = totals[key];
+    if (total === undefined && averages[key] === undefined) continue;
+    // Fixed totals are added once, so each covered item contributes zero extra.
+    const average = total === undefined ? averages[key] : 0;
+    groups.set(key, { total, average, count: 0, possible: 0, confirmed: 0, confirmedTotal: 0, overlaps: false });
   }
-  const candidates = candidatePrices(item);
-  return candidates.length ? { minimum: Math.min(...candidates), maximum: Math.max(...candidates) } : null;
+  if (!groups.size) return groups;
+
+  for (const { item, candidates } of rows) {
+    const keys = item[field] ? [item[field]] : [...new Set(candidates.map((entry) => entry[field]))];
+    for (const key of keys) {
+      const group = groups.get(key);
+      if (!group) continue;
+      if (keys.length > 1) {
+        group.possible += 1;
+        continue;
+      }
+      group.count += 1;
+      if (item.confirmedValue !== undefined) {
+        group.confirmed += 1;
+        group.confirmedTotal += item.confirmedValue;
+      }
+    }
+  }
+  return groups;
+}
+
+function estimateRange(rows, groups, omitField) {
+  let fixed = 0;
+  for (const { field } of cluePanels) {
+    for (const group of groups[field].values()) {
+      if (group.overlaps && omitField === field) continue;
+      fixed += group.total ?? 0;
+    }
+  }
+  let minimum = fixed;
+  let maximum = fixed;
+  for (const { candidates } of rows) {
+    const values = candidates.map((entry) => {
+      const type = groups.type.get(entry.type);
+      const rarity = groups.rarity.get(entry.rarity);
+      const byType = type && !(type.overlaps && omitField === 'type');
+      const byRarity = rarity && !(rarity.overlaps && omitField === 'rarity');
+      // Summing both group totals counts an intersection twice. Subtract its price once.
+      if (byType && byRarity) {
+        return entry.value === undefined ? undefined : type.average + rarity.average - entry.value;
+      }
+      if (byType) return type.average;
+      if (byRarity) return rarity.average;
+      return entry.value;
+    });
+    // Without a catalog price this grouping cannot bound the intersection.
+    if (values.includes(undefined)) return null;
+    minimum += Math.min(...values);
+    maximum += Math.max(...values);
+  }
+  return { minimum, maximum };
+}
+
+function estimateBoard() {
+  const rows = [];
+  for (const item of items) {
+    const candidates = availableEntries(item).filter((entry) =>
+      item.confirmedValue === undefined || entry.value === item.confirmedValue);
+    // Explicit annotations can still have a known group subtotal without a catalog match.
+    const hasPrice = cluePanels.some(({ field, averages, totals }) =>
+      averages[item[field]] !== undefined || totals[item[field]] !== undefined);
+    if (!candidates.length && (hasPrice || (!CATALOG.length && item.confirmedValue !== undefined))) {
+      candidates.push({ type: item.type, rarity: item.rarity, value: item.confirmedValue });
+    }
+    if (candidates.length) rows.push({ item, candidates });
+  }
+
+  const groups = { type: collectGroups(typeClues, rows), rarity: collectGroups(rarityClues, rows) };
+  let overlap = false;
+  for (const { candidates } of rows) {
+    for (const entry of candidates) {
+      const type = groups.type.get(entry.type);
+      const rarity = groups.rarity.get(entry.rarity);
+      if (!type || !rarity) continue;
+      type.overlaps = true;
+      rarity.overlaps = true;
+      overlap = true;
+    }
+  }
+
+  // Each way of grouping the same board bounds its total. Keep their common range.
+  const ranges = [];
+  if (overlap) {
+    for (const { field } of cluePanels) {
+      const range = estimateRange(rows, groups, field);
+      if (range) ranges.push(range);
+    }
+  }
+  const combined = estimateRange(rows, groups);
+  if (combined && !ranges.some((range) => range.minimum === range.maximum)) ranges.push(combined);
+  const minimum = Math.max(...ranges.map((range) => range.minimum));
+  const upper = Math.min(...ranges.map((range) => range.maximum));
+  const maximum = Math.abs(upper - minimum) < 1e-6 ? minimum : upper;
+
+  const conflicts = [];
+  let applied = 0;
+  for (const { field, labels } of cluePanels) {
+    for (const [key, { total, average, count, possible, confirmed, confirmedTotal }] of groups[field]) {
+      if (total === undefined && count + possible === 0) continue;
+      applied += 1;
+      if (confirmedTotal > (total ?? average * (count + possible))
+        || (count && confirmed === count && !possible && confirmedTotal < (total ?? average * count))) {
+        conflicts.push(field === 'rarity' ? `${key} 级` : labels[key]);
+      }
+    }
+  }
+  return { minimum, maximum, unmatched: items.length - rows.length, groups, applied, conflicts };
 }
 
 function renderCandidatePrices(item) {
   pricePanel.hidden = !item;
   if (!item) return;
 
-  const candidates = [...new Set(candidatePrices(item))].sort((lower, higher) => lower - higher);
+  const candidates = [...new Set(availableEntries(item).map((entry) => entry.value))].sort((lower, higher) => lower - higher);
   const confirmed = item.confirmedValue !== undefined;
   priceTarget.textContent = `${coordinate(item.column, item.row)} · ${dimensions(item.shape)}`;
   clearPriceButton.hidden = !confirmed;
-  if (confirmed) priceNote.textContent = `已确定 ${VALUE_FORMAT.format(item.confirmedValue)}。`;
+  if (confirmed && CATALOG.length && !candidates.includes(item.confirmedValue)) {
+    priceNote.textContent = `已确定的 ${VALUE_FORMAT.format(item.confirmedValue)} 与已探明线索冲突，请核对类型和稀有度。`;
+  } else if (confirmed) priceNote.textContent = `已确定 ${VALUE_FORMAT.format(item.confirmedValue)}。`;
   else if (candidates.length) priceNote.textContent = `${candidates.length} 个可能价格，点击一个确定。`;
   else priceNote.textContent = '当前线索下暂无匹配价格。';
 
@@ -311,24 +653,34 @@ function formatValueRange(minimum, maximum) {
 }
 
 function renderValuation() {
-  let minimum = 0;
-  let maximum = 0;
-  let matched = 0;
-  for (const item of items) {
-    const estimate = estimateItem(item);
-    if (!estimate) continue;
-    minimum += estimate.minimum;
-    maximum += estimate.maximum;
-    matched += 1;
+  const { minimum, maximum, unmatched, groups, applied, conflicts } = estimateBoard();
+  for (const panel of cluePanels) renderClues(panel, groups[panel.field]);
+  clearButton.disabled = !items.length && cluePanels.every(({ field, complete }) => !groups[field].size && !complete.size);
+  const hasTotals = cluePanels.some((panel) => Object.keys(panel.totals).length > 0);
+  const priceLabel = hasTotals ? '价格' : '均价';
+  if (!Number.isFinite(minimum) || !Number.isFinite(maximum)) {
+    valuationLabel.textContent = '总价值区间';
+    valuationAmount.textContent = '—';
+    valuationNote.textContent = '交叉线索缺少可用价格，请核对轮廓和标注。';
+    return;
   }
-
-  const unmatched = items.length - matched;
-  const partial = unmatched > 0 && matched > 0;
-  valuationLabel.textContent = partial ? '已匹配物品价值区间' : '总价值区间';
-  valuationAmount.textContent = unmatched > 0 && matched === 0 ? '—' : formatValueRange(minimum, maximum);
-  if (CATALOG.length === 0) valuationNote.textContent = '图鉴数据未加载。';
+  if (minimum > maximum) {
+    valuationLabel.textContent = `${priceLabel}线索冲突`;
+    valuationAmount.textContent = '—';
+    valuationNote.textContent = '品类和稀有度的估值区间没有交集，请核对价格与标注。';
+    return;
+  }
+  const matched = items.length - unmatched;
+  const hasValue = matched > 0 || hasTotals;
+  const label = unmatched && hasValue ? '已匹配物品价值' : '总价值';
+  valuationLabel.textContent = hasValue && minimum === maximum ? label : `${label}区间`;
+  valuationAmount.textContent = unmatched && !hasValue ? '—' : formatValueRange(minimum, maximum);
+  if (conflicts.length) valuationNote.textContent = `${conflicts.join('、')}的已确认价格与线索不符。已按线索计算，请核对标注。`;
+  else if (!items.length && hasTotals) valuationNote.textContent = '已计入线索总价，补录同组物品不会重复计价。';
+  else if (CATALOG.length === 0) valuationNote.textContent = '图鉴数据未加载。';
   else if (items.length === 0) valuationNote.textContent = '摆放物品后按当前图鉴估算。';
-  else if (unmatched > 0) valuationNote.textContent = `${unmatched} 件暂无图鉴匹配。`;
+  else if (applied) valuationNote.textContent = `已应用 ${applied} 条${priceLabel}线索 · ${matched} 件物品${unmatched ? `，另有 ${unmatched} 件未匹配` : ''}`;
+  else if (unmatched > 0) valuationNote.textContent = `${unmatched} 件在当前线索下暂无匹配。`;
   else valuationNote.textContent = `按当前图鉴估算 · ${matched} 件物品`;
 }
 
@@ -346,7 +698,6 @@ function render() {
   document.querySelector('#item-count').textContent = items.length;
   document.querySelector('#occupied-count').textContent = occupied;
   document.querySelector('#occupancy').value = occupied;
-  clearButton.disabled = items.length === 0;
   deleteButton.hidden = selectedItem === null;
 }
 
@@ -586,7 +937,7 @@ document.addEventListener('click', (event) => {
 }, true);
 
 document.addEventListener('keydown', (event) => {
-  if (clearDialog.open) return;
+  if (clearDialog.open || event.target.closest?.('.clue-panel')) return;
   if (event.key === 'Delete' && !gesture?.dragging) removeSelectedItem();
   if (event.key !== 'Escape') return;
   if (gesture) finishGesture();
@@ -597,6 +948,8 @@ document.addEventListener('keydown', (event) => {
   render();
   setStatus('请选择要摆放的轮廓。');
 });
+
+
 
 deleteButton.addEventListener('click', removeSelectedItem);
 listenForChoice(presetModeButton, () => {
@@ -617,6 +970,15 @@ clearDialog.addEventListener('close', () => {
   selectedItem = null;
   selectedShape = null;
   annotationPresets = {};
+  for (const panel of cluePanels) {
+    panel.averages = {};
+    panel.totals = {};
+    panel.complete.clear();
+    panel.rows.length = 0;
+    panel.container.replaceChildren();
+    appendClueRow(panel, '');
+  }
+  saveClues();
   saveItems();
   showPreview(null);
   render();
@@ -626,5 +988,6 @@ clearDialog.addEventListener('close', () => {
 
 buildPalette();
 buildAnnotationOptions();
+buildClues();
 buildBoard();
 render();

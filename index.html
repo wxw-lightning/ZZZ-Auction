@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f7f4ec">
+    <title>盲盒摆放台 · 竞拍助手</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="catalog-data.js" defer></script>
+    <script src="app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span>竞拍助手</span>
+        </div>
+        <div class="step"><span aria-hidden="true"></span>第一步 · 录入轮廓</div>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <div class="intro">
+        <h1>盲盒摆放台<span aria-hidden="true">.</span></h1>
+        <p>把物品轮廓放进棋盘，记录这一局已经开出的布局。</p>
+      </div>
+
+      <div class="layout">
+        <aside class="sidebar" aria-label="物品录入与占用统计">
+          <section class="panel palette-panel" aria-labelledby="palette-title">
+            <div class="palette-heading">
+              <span class="palette-icon" aria-hidden="true"></span>
+              <h2 id="palette-title">物品轮廓</h2>
+            </div>
+            <p class="palette-description" id="palette-help">拖入棋盘，或选中后点格子放置。</p>
+            <div class="palette" id="palette" aria-describedby="palette-help"></div>
+            <div class="palette-tip"><span aria-hidden="true">↔</span> 拖动棋盘上的物品可调整位置。</div>
+          </section>
+
+          <section class="panel annotation-panel" aria-labelledby="annotation-title">
+            <div class="annotation-heading">
+              <h2 id="annotation-title">物品标注</h2>
+              <button class="annotation-clear" id="annotate-next-item" type="button" hidden>切回预选</button>
+            </div>
+            <p class="annotation-target" id="annotation-target">预选会应用到每件新放入的物品。</p>
+            <div class="annotation-heading">
+              <h3 id="rarity-title">稀有度</h3>
+              <button class="annotation-clear" id="clear-rarity" type="button" disabled>清除稀有度</button>
+            </div>
+            <div class="rarity-options" id="rarity-options" role="group" aria-labelledby="rarity-title" aria-describedby="annotation-target"></div>
+            <div class="annotation-heading type-heading">
+              <h3 id="type-title">类型</h3>
+              <button class="annotation-clear" id="clear-type" type="button" disabled>清除类型</button>
+            </div>
+            <div class="type-options" id="type-options" role="group" aria-labelledby="type-title" aria-describedby="annotation-target"></div>
+          </section>
+
+          <section class="panel summary" aria-label="占用统计">
+            <dl>
+              <div><dt>已放置</dt><dd><span id="item-count">0</span><small>件</small></dd></div>
+              <div><dt>已占用</dt><dd><span id="occupied-count">0</span><small>/ 120 格</small></dd></div>
+            </dl>
+            <progress id="occupancy" value="0" max="120" aria-label="棋盘格子占用率"></progress>
+          </section>
+        </aside>
+
+        <section class="panel board-panel" aria-labelledby="board-title">
+          <div class="board-heading">
+            <div class="board-title">
+              <h2 id="board-title">盲盒棋盘</h2>
+              <span class="board-size">12 × 10</span>
+            </div>
+            <div class="board-actions">
+              <button class="action" id="delete-item" type="button" hidden>移除物品</button>
+              <button class="action clear" id="clear-board" type="button" disabled><span class="trash-icon" aria-hidden="true"></span>清空</button>
+            </div>
+          </div>
+
+          <div class="valuation" role="status" aria-atomic="true">
+            <div>
+              <h3 id="valuation-label">总价值区间</h3>
+              <p id="valuation-note">摆放物品后按当前图鉴估算。</p>
+            </div>
+            <strong class="valuation-amount" id="valuation-amount">0</strong>
+          </div>
+
+          <section class="price-panel" id="price-panel" aria-labelledby="price-title" hidden>
+            <div class="price-heading">
+              <h3 id="price-title">候选价值 <span id="price-target"></span></h3>
+              <button class="annotation-clear" id="clear-price" type="button" hidden>取消确定</button>
+            </div>
+            <p id="price-note" role="status"></p>
+            <div class="price-options" id="price-options" role="group" aria-labelledby="price-title" aria-describedby="price-note"></div>
+          </section>
+
+          <div class="board-field">
+            <div class="column-labels" id="column-labels" aria-hidden="true"></div>
+            <div class="row-labels" id="row-labels" aria-hidden="true"></div>
+            <div class="board" id="board" role="grid" aria-label="盲盒棋盘，12 列 10 行" aria-describedby="board-status">
+              <div class="item-layer" id="item-layer" aria-hidden="true"></div>
+              <div class="placement-preview" id="placement-preview" aria-hidden="true" hidden></div>
+            </div>
+          </div>
+
+          <div class="board-footer">
+            <p class="board-status" id="board-status" role="status"><span class="status-dot" aria-hidden="true"></span><span id="status-text">请选择要摆放的轮廓。</span></p>
+            <div class="legend" aria-hidden="true"><span><i></i>空格</span><span><i></i>已占用</span></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="clear-dialog" aria-labelledby="clear-title">
+      <form method="dialog">
+        <h2 id="clear-title">清空棋盘？</h2>
+        <p>将移除本局棋盘上的所有物品。</p>
+        <div class="dialog-actions">
+          <button class="action" value="cancel" autofocus>取消</button>
+          <button class="action confirm" value="clear">清空棋盘</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>
